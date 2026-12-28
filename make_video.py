@@ -25,7 +25,22 @@ HERE = Path(__file__).parent
 W, H, FPS, DUR = 1080, 1920, 30, 17.6
 CW, CH, COLS, ROWS = 6, 13, 103, 84           # character cell and grid
 AX, PANEL, BAR, LH = 231, 1099, 66, 28        # layout in pixels
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+
+
+def find_font():
+    """First monospace font available: Linux, Windows, then macOS."""
+    names = ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "DejaVuSansMono.ttf",
+             "consola.ttf", "Menlo.ttc", "cour.ttf")
+    for name in names:
+        try:
+            ImageFont.truetype(name, 10)
+            return name
+        except OSError:
+            pass
+    raise SystemExit("No monospace font found: install DejaVu Sans Mono")
+
+
+FONT = find_font()
 BG, PBG, HL = (9, 10, 19), (20, 23, 31), (35, 38, 56)
 
 # ---------- ASCII ----------

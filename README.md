@@ -7,4 +7,5 @@ coloured ASCII above the code that draws it (1080x1920, 30 fps, original music).
 - `flowers.py`: the procedural bouquet (edit `K` for colours, vases and timing)
 - `make_video.py`: renders the clip to `ascii_flowers.mp4`: `python3 make_video.py`
 
-Needs Python 3.10+, numpy, Pillow, ffmpeg and the DejaVu Sans Mono font.
+Needs Python 3.10+, numpy, Pillow, ffmpeg and a monospace font (DejaVu Sans Mono,
+Consolas or Menlo).
