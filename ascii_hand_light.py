@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Hand and light: an ASCII video that lives inside this file.
 
-Run:   python3 ascii_hand_light.py              (opens in a browser page)
+Run:   python3 ascii_hand_light.py              (floats over whatever is on screen)
+       python3 ascii_hand_light.py --browser    (opens in a browser page)
        python3 ascii_hand_light.py --terminal   (plays in the terminal, Ctrl+C stops;
                                                  add --once to play one time)
-Needs: a browser, or a 256-color terminal. No packages.
+Float: drag to move, + and - to resize, B for a black background, Esc to close.
+       On Windows and macOS the background is see-through.
+Needs: Python with tkinter (included on Windows). No packages.
 The frames are stored in DATA at the bottom (zlib + base64, delta encoded).
 """
 import base64
@@ -97,6 +100,114 @@ def browser():
         print("Opened in your browser. Click the page for full screen.")
     else:
         print("Open this file in a browser:", path)
+
+
+def floating():
+    """A frameless window that stays on top, with the desktop showing between the characters."""
+    import tkinter as tk
+    if os.name == "nt":
+        try:                                   # sharp text on scaled displays
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError):
+            pass
+    frames = load()
+    level = (0, 95, 135, 175, 215, 255)
+    colour = ["#%02x%02x%02x" % ((8 + 10 * (n - 232),) * 3 if n >= 232 else
+              (level[(n - 16) // 36], level[(n - 16) // 6 % 6], level[(n - 16) % 6]))
+              if n >= 16 else "#000000" for n in range(256)]
+
+    root = tk.Tk()
+    root.title("Hand and light")
+    root.overrideredirect(True)
+    root.attributes("-topmost", True)
+    clear = "#000001"                          # this exact colour becomes see-through
+    try:
+        if sys.platform == "darwin":
+            root.attributes("-transparent", True)
+            clear = "systemTransparent"
+        else:
+            root.attributes("-transparentcolor", clear)
+    except tk.TclError:
+        clear = "#000000"                      # not supported here: plain black window
+    root.configure(bg=clear)
+    cv = tk.Canvas(root, bg=clear, highlightthickness=0, bd=0)
+    cv.pack()
+    font = {"win32": "Consolas", "darwin": "Menlo"}.get(sys.platform, "DejaVu Sans Mono")
+    cells = [cv.create_text(0, 0, text="", state="hidden") for _ in range(W * H)]
+    grip = [cv.create_rectangle(0, 0, 0, 0, fill="#2b2f3a", outline="", state="hidden"),
+            cv.create_text(0, 0, fill="#c8cedb", state="hidden", text="drag    -  +  size    B  background    Esc  close")]
+    st = {"ch": max(6, int(root.winfo_screenheight() * .85) // H), "prev": bytes(W * H * 2),
+          "k": -1, "hover": False, "start": time.perf_counter(), "drag": (0, 0)}
+
+    def layout():
+        ch = st["ch"]
+        w, h = W * ch // 2, H * ch
+        cv.config(width=w, height=h)
+        for i, item in enumerate(cells):
+            cv.coords(item, (i % W + .5) * ch / 2, (i // W + .5) * ch)
+            cv.itemconfig(item, font=(font, -max(5, round(ch * .85)), "bold"))
+        cv.coords(grip[0], 0, 0, w, 26)
+        cv.coords(grip[1], w / 2, 13)
+        cv.itemconfig(grip[1], font=(font, -min(13, max(7, w // 28))))
+        return w, h
+
+    def resize(step):
+        st["ch"] = min(max(6, st["ch"] + step), max(6, root.winfo_screenheight() // H))
+        w, h = layout()
+        root.geometry("%dx%d" % (w, h))
+
+    def background():
+        now = "#000000" if str(cv["bg"]) == clear else clear
+        cv.config(bg=now)
+
+    def press(e):
+        root.focus_force()
+        st["drag"] = (e.x_root - root.winfo_x(), e.y_root - root.winfo_y())
+
+    def drag(e):
+        root.geometry("+%d+%d" % (e.x_root - st["drag"][0], e.y_root - st["drag"][1]))
+
+    def tick():
+        k = int((time.perf_counter() - st["start"]) * FPS) % len(frames)
+        if k != st["k"]:
+            cur, prev = frames[k], st["prev"]
+            for i, item in enumerate(cells):   # touch only the characters that changed
+                p = i * 2
+                if cur[p:p + 2] != prev[p:p + 2]:
+                    if cur[p]:
+                        cv.itemconfig(item, text=RAMP[cur[p]], fill=colour[cur[p + 1]], state="normal")
+                    else:
+                        cv.itemconfig(item, state="hidden")
+            st["prev"], st["k"] = cur, k
+        x, y = root.winfo_pointerxy()          # the grip shows only under the mouse
+        x, y = x - root.winfo_x(), y - root.winfo_y()
+        hover = 0 <= x < root.winfo_width() and 0 <= y < root.winfo_height()
+        if hover != st["hover"]:
+            st["hover"] = hover
+            for item in grip:
+                cv.itemconfig(item, state="normal" if hover else "hidden")
+        root.after(12, tick)
+
+    w, h = layout()
+    root.geometry("%dx%d+%d+%d" % (w, h, root.winfo_screenwidth() - w - 40,
+                                   (root.winfo_screenheight() - h) // 2))
+    cv.bind("<Button-1>", press)
+    cv.bind("<B1-Motion>", drag)
+    root.bind("<Escape>", lambda e: root.destroy())
+    for key in ("<plus>", "<equal>", "<KP_Add>"):
+        root.bind(key, lambda e: resize(1))
+    for key in ("<minus>", "<KP_Subtract>"):
+        root.bind(key, lambda e: resize(-1))
+    root.bind("<Key>", lambda e: background() if e.keycode == 66 and os.name == "nt"
+              or e.keysym in ("b", "B") else None)    # keycode: works on any keyboard layout
+    root.focus_force()
+    tick()
+    print("Floating window is open. Drag it by the bar at its top; press Esc in it to close.")
+    try:
+        root.mainloop()
+    except KeyboardInterrupt:
+        pass
 
 
 def terminal():
@@ -1976,4 +2087,9 @@ DATA = (
 )
 
 if __name__ == "__main__":
-    terminal() if "--terminal" in sys.argv else browser()
+    if "--terminal" in sys.argv:
+        terminal()
+    elif "--browser" in sys.argv:
+        browser()
+    else:
+        floating()
