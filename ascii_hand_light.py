@@ -1,22 +1,64 @@
 #!/usr/bin/env python3
 """Hand and light: an ASCII video that lives inside this file.
 
-Run:   python3 ascii_hand_light.py          (plays in a loop)
-       python3 ascii_hand_light.py --once   (plays one time)
-Stop:  Ctrl+C
-Needs: a 256-color terminal. No packages. The picture shrinks to fit the
-       window; 60 columns by 54 rows or more shows it at full size.
+Run:   python3 ascii_hand_light.py              (opens in a browser page)
+       python3 ascii_hand_light.py --terminal   (plays in the terminal, Ctrl+C stops;
+                                                 add --once to play one time)
+Needs: a browser, or a 256-color terminal. No packages.
 The frames are stored in DATA at the bottom (zlib + base64, delta encoded).
 """
 import base64
 import os
 import shutil
 import sys
+import tempfile
 import time
+import webbrowser
 import zlib
+from pathlib import Path
 
 W, H, FPS = 60, 53, 15
 RAMP = " .:-=+*#%@"
+
+PAGE = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Hand and light</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden }
+canvas { display: block; width: 100vw; height: 100vh; object-fit: contain }
+</style></head><body><canvas id="c"></canvas><script>
+const W = @W@, H = @H@, FPS = @FPS@, RAMP = "@RAMP@", CW = 20, CH = 40;
+const data = Uint8Array.from(atob("@FRAMES@"), c => c.charCodeAt(0));
+const size = W * H * 2, count = data.length / size;
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+cv.width = W * CW; cv.height = H * CH;
+const L = [0, 95, 135, 175, 215, 255], hex = n => {
+  if (n >= 232) { const v = 8 + 10 * (n - 232); return `rgb(${v},${v},${v})`; }
+  n -= 16; return `rgb(${L[n / 36 | 0]},${L[(n / 6 | 0) % 6]},${L[n % 6]})`;
+};
+function draw(k) {
+  g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
+  g.font = "bold 33px Consolas, Menlo, 'DejaVu Sans Mono', monospace";
+  g.textAlign = "center"; g.textBaseline = "middle";
+  for (let i = 0, p = k * size; i < W * H; i++, p += 2) {
+    if (!data[p]) continue;
+    g.fillStyle = hex(data[p + 1]);
+    g.fillText(RAMP[data[p]], (i % W + .5) * CW, ((i / W | 0) + .5) * CH);
+  }
+  g.globalCompositeOperation = "lighter"; g.filter = "blur(14px)";   // soft glow
+  g.drawImage(cv, 0, 0);
+  g.filter = "none"; g.globalCompositeOperation = "source-over";
+}
+let shown = -1, start = performance.now();
+function tick(now) {
+  const k = Math.floor(Math.max(0, now - start) / 1000 * FPS) % count;
+  if (k !== shown) draw(shown = k);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+document.onclick = () => document.fullscreenElement ? document.exitFullscreen()
+                                                    : document.documentElement.requestFullscreen();
+</script></body></html>
+"""
 
 
 def load():
@@ -44,7 +86,20 @@ def render(frame, w, h):
     return "".join(out)
 
 
-def main():
+def browser():
+    page = PAGE
+    for key, value in (("W", W), ("H", H), ("FPS", FPS), ("RAMP", RAMP),
+                       ("FRAMES", base64.b64encode(b"".join(load())).decode())):
+        page = page.replace("@%s@" % key, str(value))
+    path = Path(tempfile.gettempdir()) / "ascii_hand_light.html"
+    path.write_text(page, encoding="utf-8")
+    if webbrowser.open(path.as_uri()):
+        print("Opened in your browser. Click the page for full screen.")
+    else:
+        print("Open this file in a browser:", path)
+
+
+def terminal():
     cols, rows = shutil.get_terminal_size()
     scale = min(1, (cols - 1) / W, (rows - 1) / H)
     w, h = max(1, int(W * scale)), max(1, int(H * scale))
@@ -1921,4 +1976,4 @@ DATA = (
 )
 
 if __name__ == "__main__":
-    main()
+    terminal() if "--terminal" in sys.argv else browser()
