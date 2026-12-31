@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Hand and light: an ASCII video that lives inside this file.
 
-Run:   python3 ascii_hand_light.py              (opens in a browser page)
-       python3 ascii_hand_light.py --float      (floats over whatever is on screen)
-       python3 ascii_hand_light.py --terminal   (plays in the terminal, Ctrl+C stops;
-                                                 add --once to play one time)
+Run:   python ascii_hand_light.py              (Windows: a new full-screen PowerShell
+                                                window; elsewhere: a browser page)
+       python ascii_hand_light.py --browser    (opens in a browser page)
+       python ascii_hand_light.py --float      (floats over whatever is on screen)
+       python ascii_hand_light.py --terminal   (plays in this terminal; add --once to
+                                                play one time)
+Stop:  Esc on Windows, or Ctrl+C.
 Float: drag to move, + and - to resize, B for a black background, Esc to close.
        On Windows and macOS the background is see-through.
 Needs: no packages. --float uses tkinter, which is included with Python on Windows.
-The frames are stored in DATA (tall) and WIDE (full screen, for the browser) at the bottom (zlib + base64, delta encoded).
+The frames are stored in DATA (tall, for --float) and WIDE (full screen) at the bottom (zlib + base64, delta encoded).
 """
 import base64
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -89,18 +93,62 @@ def load():
     return frames
 
 
-def render(frame, w, h):
-    out, last = [], -1
-    for y in range(h):
-        for x in range(w):
-            i = ((2 * y + 1) * H // (2 * h) * W + (2 * x + 1) * W // (2 * w)) * 2
-            ch, col = frame[i], frame[i + 1]
-            if ch and col != last:
-                out.append("\x1b[38;5;%dm" % col)
-                last = col
+def render(frame, cols, rows):
+    """One wide frame as a list of coloured rows that fill a cols x rows window."""
+    n, scale = WIDE_W * WIDE_H, max(cols / WIDE_W, rows / WIDE_H)
+    left = (WIDE_W - cols / scale) / 2         # crop the overhang, never stretch
+    top = (WIDE_H - rows / scale) * .4
+    xs = [min(WIDE_W - 1, int(left + (x + .5) / scale)) for x in range(cols)]
+    lines = []
+    for y in range(rows):
+        base = min(WIDE_H - 1, int(top + (y + .5) / scale)) * WIDE_W
+        out, last = [], -1
+        for x in xs:
+            ch = frame[base + x]
+            if ch:
+                col = frame[n + base + x]
+                if col != last:
+                    out.append("\x1b[38;5;%dm" % col)
+                    last = col
             out.append(RAMP[ch])
-        out.append("\n")
-    return "".join(out)
+        lines.append("".join(out))
+    return lines
+
+
+def new_window():
+    """Open a separate PowerShell window that plays the animation full screen."""
+    quote = lambda path: "'" + str(path).replace("'", "''") + "'"
+    command = "& %s %s --terminal --full" % (quote(sys.executable), quote(Path(__file__).resolve()))
+    subprocess.Popen(["conhost.exe", "powershell.exe", "-NoProfile", "-Command", command],
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+    print("Opened in a new PowerShell window. Press Esc in it to close.")
+
+
+def windows_console(full):
+    """Switch on colour codes; with full, also pick a small font and go full screen."""
+    import ctypes
+    from ctypes import wintypes as wt
+    k = ctypes.WinDLL("kernel32")
+    k.GetStdHandle.restype = k.GetConsoleWindow.restype = ctypes.c_void_p
+    out, inp = ctypes.c_void_p(k.GetStdHandle(-11)), ctypes.c_void_p(k.GetStdHandle(-10))
+    mode = wt.DWORD()
+    if k.GetConsoleMode(out, ctypes.byref(mode)):
+        k.SetConsoleMode(out, mode.value | 4)
+    if not full:
+        return
+    if k.GetConsoleMode(inp, ctypes.byref(mode)):
+        k.SetConsoleMode(inp, (mode.value | 0x80) & ~0x40)     # a click must not pause it
+
+    class Font(ctypes.Structure):
+        _fields_ = [("size", wt.ULONG), ("index", wt.DWORD), ("dim", wt._COORD),
+                    ("family", wt.UINT), ("weight", wt.UINT), ("face", wt.WCHAR * 32)]
+    u = ctypes.WinDLL("user32")
+    height = max(6, u.GetSystemMetrics(1) // WIDE_H)
+    font = Font(ctypes.sizeof(Font), 0, wt._COORD(0, height), 54, 700, "Consolas")
+    k.SetCurrentConsoleFontEx(out, False, ctypes.byref(font))
+    k.SetConsoleTitleW("Hand and light")
+    u.ShowWindow(ctypes.c_void_p(k.GetConsoleWindow()), 3)     # maximised, then full screen
+    k.SetConsoleDisplayMode(out, 1, ctypes.byref(wt._COORD()))
 
 
 def browser():
@@ -225,26 +273,61 @@ def floating():
 
 
 def terminal():
-    cols, rows = shutil.get_terminal_size()
-    scale = min(1, (cols - 1) / W, (rows - 1) / H)
-    w, h = max(1, int(W * scale)), max(1, int(H * scale))
+    pressed_esc = lambda: False
     if os.name == "nt":
-        os.system("")                          # switches on colour codes on Windows
-    pages = [render(f, w, h) for f in load()]
-    sys.stdout.write("\x1b[2J\x1b[?25l")
+        import msvcrt
+        windows_console("--full" in sys.argv)
+        pressed_esc = lambda: msvcrt.kbhit() and msvcrt.getwch() == "\x1b"
+    raw = zlib.decompress(base64.b64decode(WIDE))
+    size = WIDE_W * WIDE_H * 2
+    count = len(raw) // size
+    frames, pages, window, shown = [], {}, None, []
+    sys.stdout.write("\x1b[?1049h\x1b[?25l")   # a clean screen, restored at the end
+    start = time.perf_counter()
     try:
-        while True:
-            start = time.perf_counter()
-            for k, page in enumerate(pages):
-                sys.stdout.write("\x1b[H" + page)
-                sys.stdout.flush()
-                time.sleep(max(0, start + (k + 1) / FPS - time.perf_counter()))
-            if "--once" in sys.argv:
+        while not pressed_esc():
+            now = int((time.perf_counter() - start) * WIDE_FPS)
+            if now >= count and "--once" in sys.argv:
                 break
+            k = now % count
+            while len(frames) <= k:            # unpack as we go, so it starts at once
+                i = len(frames) * size
+                prev = frames[-1] if frames else bytes(size)
+                frames.append(bytes((a + b) & 255 for a, b in zip(raw[i:i + size], prev)))
+            if window != shutil.get_terminal_size():           # first time, or resized
+                window, pages = shutil.get_terminal_size(), {}
+                shown = [None] * window.lines
+                sys.stdout.write("\x1b[2J")
+            if k not in pages:
+                pages[k] = render(frames[k], window.columns, window.lines)
+            sys.stdout.write("".join("\x1b[%d;1H%s" % (y + 1, line) for y, line in enumerate(pages[k])
+                                     if line != shown[y]))
+            sys.stdout.flush()
+            shown = pages[k]
+            time.sleep(max(0, start + (now + 1) / WIDE_FPS - time.perf_counter()))
     except KeyboardInterrupt:
         pass
     finally:
-        sys.stdout.write("\x1b[0m\x1b[?25h\x1b[2J\x1b[H")
+        sys.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+
+
+def main():
+    if "--terminal" in sys.argv:
+        try:
+            terminal()
+        except Exception:
+            if "--full" not in sys.argv:
+                raise
+            import traceback                   # keep the new window open to show the error
+            traceback.print_exc()
+            input("Press Enter to close.")
+    elif "--float" in sys.argv:
+        floating()
+    elif "--browser" in sys.argv or os.name != "nt":
+        browser()
+    else:
+        new_window()
 
 
 DATA = (
@@ -12016,9 +12099,4 @@ WIDE = (
 )
 
 if __name__ == "__main__":
-    if "--terminal" in sys.argv:
-        terminal()
-    elif "--float" in sys.argv:
-        floating()
-    else:
-        browser()
+    main()
