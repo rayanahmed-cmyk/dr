@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Hand and light: an ASCII video that lives inside this file.
 
-Run:   python3 ascii_hand_light.py              (floats over whatever is on screen)
-       python3 ascii_hand_light.py --browser    (opens in a browser page)
+Run:   python3 ascii_hand_light.py              (opens in a browser page)
+       python3 ascii_hand_light.py --float      (floats over whatever is on screen)
        python3 ascii_hand_light.py --terminal   (plays in the terminal, Ctrl+C stops;
                                                  add --once to play one time)
 Float: drag to move, + and - to resize, B for a black background, Esc to close.
        On Windows and macOS the background is see-through.
-Needs: Python with tkinter (included on Windows). No packages.
+Needs: no packages. --float uses tkinter, which is included with Python on Windows.
 The frames are stored in DATA at the bottom (zlib + base64, delta encoded).
 """
 import base64
@@ -2089,7 +2089,7 @@ DATA = (
 if __name__ == "__main__":
     if "--terminal" in sys.argv:
         terminal()
-    elif "--browser" in sys.argv:
-        browser()
-    else:
+    elif "--float" in sys.argv:
         floating()
+    else:
+        browser()
