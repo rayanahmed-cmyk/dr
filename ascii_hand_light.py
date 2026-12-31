@@ -4,7 +4,8 @@
 Run:   python3 ascii_hand_light.py          (plays in a loop)
        python3 ascii_hand_light.py --once   (plays one time)
 Stop:  Ctrl+C
-Needs: a 256-color terminal at least 60 columns by 54 rows. No packages.
+Needs: a 256-color terminal. No packages. The picture shrinks to fit the
+       window; 60 columns by 54 rows or more shows it at full size.
 The frames are stored in DATA at the bottom (zlib + base64, delta encoded).
 """
 import base64
@@ -29,11 +30,11 @@ def load():
     return frames
 
 
-def render(frame):
+def render(frame, w, h):
     out, last = [], -1
-    for y in range(H):
-        for x in range(W):
-            i = (y * W + x) * 2
+    for y in range(h):
+        for x in range(w):
+            i = ((2 * y + 1) * H // (2 * h) * W + (2 * x + 1) * W // (2 * w)) * 2
             ch, col = frame[i], frame[i + 1]
             if ch and col != last:
                 out.append("\x1b[38;5;%dm" % col)
@@ -45,12 +46,11 @@ def render(frame):
 
 def main():
     cols, rows = shutil.get_terminal_size()
-    if cols < W or rows < H + 1:
-        sys.exit("Terminal is %dx%d; make it at least %dx%d (or shrink the font) and run again."
-                 % (cols, rows, W, H + 1))
+    scale = min(1, (cols - 1) / W, (rows - 1) / H)
+    w, h = max(1, int(W * scale)), max(1, int(H * scale))
     if os.name == "nt":
         os.system("")                          # switches on colour codes on Windows
-    pages = [render(f) for f in load()]
+    pages = [render(f, w, h) for f in load()]
     sys.stdout.write("\x1b[2J\x1b[?25l")
     try:
         while True:
